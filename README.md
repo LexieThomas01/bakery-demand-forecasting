@@ -69,7 +69,11 @@ _To be filled in after the final test._
 
 ## Tech
 
-Python, pandas, scikit-learn, matplotlib, Open-Meteo API for weather. A Streamlit app is planned.
+## Tech
+
+Python, pandas, scikit-learn, matplotlib. A Streamlit app is planned.
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), used under CC BY 4.0.
 
 ## Status
 
