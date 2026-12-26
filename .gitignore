@@ -205,3 +205,31 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# ---- Bakery project: real business data, never commit ----
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.docx
+*.pdf
+
+# Generated pictures (may show real numbers)
+*.png
+*.jpg
+
+# QuickBooks exports and the data log, by name
+Detailed*
+samplers*
+Bakery Data Log*
+Updated Bakery Data Log*
+daily_table*
+
+# Editor / OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Optional: allow tiny fake/scaled sample data
+!sample_data/
+!sample_data/*.csv
