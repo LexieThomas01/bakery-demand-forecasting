@@ -66,6 +66,8 @@ _To be filled in after the final test._
 | `train_orders_model.py` | Practice model that predicts daily customer order volume, testing whether holidays, seasons and weather beat a simple weekday-and-month guess |
 | `shelf_analysis.py`, `same_day_vs_orders.py` | Shelf and pre-order analyses |
 | `popular_flavors.py`, `monthly_flavors.py`, `least_popular_flavors.py`, `flavors_by_month.py`, `all_monthly_flavors_ranked.py`, `sampler_boxes.py` | Flavor analyses |
+| `rain_impact.py`, `warm_day_impact.py`, `add_sunshine.py`, `sunshine_impact.py` | Weather analyses: how rain, temperature and sunshine relate to walk-in sales |
+|`flavor_trend.py`, `flavor_years.py` | Flavor analyses: limited-time flavors, one flavor over time, one flavor year vs year |
 
 ## Tech
 
