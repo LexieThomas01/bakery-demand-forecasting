@@ -197,7 +197,7 @@ def main(paths):
     for ax in (a1, a2):
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(False)
-    fig.suptitle(f"Monthly flavors  |  {years[0]}" + (f" to {years[-1]}" if len(years) > 1 else "")
+    fig.suptitle(f"Sibby's monthly flavors  |  {years[0]}" + (f" to {years[-1]}" if len(years) > 1 else "")
                  + f"  |  sold in {MAX_MONTHS} or fewer months of a year"
                  f"  |  {100 * mon_dz / allflav:.0f}% of flavor dozens",
                  x=0.01, ha="left", fontsize=11, color="#444")

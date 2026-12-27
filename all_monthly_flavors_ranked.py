@@ -18,7 +18,7 @@ Short runs (fewer than SHORT_RUN_DAYS selling days) stay in the list but are fad
 so a one-week flavor doesn't look like a flop. EXCLUDE_FLAVORS / MIN_SELLING_DAYS remove flavors outright.
 Quantities are DOZENS (0.5 = a half dozen). The data stays on your computer.
 
-Writes: all_monthly_flavors_ranked.csv (one row per flavor), all_monthly_flavors_by_year.csv, all_monthly_flavors_ranked.png
+Writes: all_monthly_flavors_ranked.csv (one row per flavor), all_monthly_flavors_by_year.csv, all_monthly_flavors_ranked_1.png, _2.png ... (or one all_monthly_flavors_ranked.png if the list is short)
 """
 import sys
 from pathlib import Path
@@ -37,6 +37,8 @@ MAX_MONTHS = 3            # sold in this many months or fewer in a year = monthl
 MIN_MONTH_DOZENS = 2.0    # a month needs this many dozens to count as "on the menu"
 MIN_ORDERS = 3            # a flavor must be ordered at least this many times in a month (order lines) to count as
                           # "on the menu" that month. Stops one stray order from putting a flavor in the wrong month. 0 = off
+PER_PAGE = 40             # flavors per picture. A long list is split into all_monthly_flavors_ranked_1.png, _2.png ...
+                          # (every page uses the same bar scale, so bars are comparable across pages). 0 = one tall picture
 SHORT_RUN_DAYS = 10       # fewer selling days than this = short run (faded, marked *)
 MIN_SELLING_DAYS = 0      # drop runs under this many selling days entirely (0 = keep them all)
 MIN_RUN_DOZENS = 5.0      # a flavor-year under this many dozens is a test or special order: dropped
@@ -173,40 +175,51 @@ def main(paths):
     if not rep.empty:
         print(f"{len(rep)} flavors ran in more than one year.")
 
-    # ---- picture
+    # ---- pictures (split into pages if the list is long)
     n = len(one)
-    fig, ax = plt.subplots(figsize=(12.5, max(6, 0.25 * n + 2.2)))
-    b = one.iloc[::-1]
-    cols = [SEASON_COLOR[season(int(m))] for m in b["start_month"]]
-    bars = ax.barh([f"{nm}{'*' if s else ''}" for nm, s in zip(b.index, b["short"])], b[key], color=cols)
-    for bar, s in zip(bars, b["short"]):
-        if s:
-            bar.set_alpha(0.45)
-            bar.set_hatch("///")
-            bar.set_edgecolor("white")
-    xmax = b[key].max()
-    for y, (nm_, r) in enumerate(b.iterrows()):
-        extra = ""
-        if len(years) > 1:
-            fmt = "{:.1f}%" if key == "share" else "{:.0f}"
-            extra = "  |  " + " / ".join("-" if pd.isna(r.get(f"yr_{c}")) else fmt.format(r[f"yr_{c}"]) for c in years) \
-                + f"  ({'/'.join(str(c)[2:] for c in years)})"
-        ax.text(r[key] + xmax * 0.008, y,
-                f"{r['ran_in']}  |  {r['share']:.1f}%  |  {r['dozens']:.0f} dz  |  {r['per_day']:.1f}/day{extra}", va="center", fontsize=7.5)
-    ax.set_xlim(0, xmax * (1.75 if len(years) == 1 else 2.2))
-    ax.set_xlabel(label + (" (average per run)" if (one["runs"] > 1).any() else ""))
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
-    ax.tick_params(axis="y", labelsize=8)
-    ax.legend(handles=[Patch(color=c, label=s) for s, c in SEASON_COLOR.items()]
-                      + [Patch(facecolor="#999", alpha=0.45, hatch="///", edgecolor="white", label=f"short run (<{SHORT_RUN_DAYS} days) *")],
-              frameon=False, loc="lower right", title="season it started")
+    per = PER_PAGE if PER_PAGE and PER_PAGE > 0 else n
+    pages = max(1, -(-n // per))
+    xmax = one[key].max()                       # same scale on every page
     yr = str(years[0]) if len(years) == 1 else f"{years[0]} to {years[-1]}"
-    ax.set_title(f"Every monthly flavor, ranked by {label}  |  {yr}  |  customer orders only",
-                 loc="left", fontsize=12)
-    fig.tight_layout()
-    fig.savefig("all_monthly_flavors_ranked.png", dpi=150)
-    print("\nSaved all_monthly_flavors_ranked.csv, all_monthly_flavors_by_year.csv, all_monthly_flavors_ranked.png")
+    saved = []
+    for pg in range(pages):
+        sub = one.iloc[pg * per:(pg + 1) * per]
+        fig, ax = plt.subplots(figsize=(12.5, max(4.5, 0.25 * len(sub) + 2.2)))
+        b = sub.iloc[::-1]
+        cols = [SEASON_COLOR[season(int(m))] for m in b["start_month"]]
+        bars = ax.barh([f"#{int(r)}  {nm}{'*' if s else ''}" for nm, s, r in zip(b.index, b["short"], b["rank"])],
+                       b[key], color=cols)
+        for bar, s in zip(bars, b["short"]):
+            if s:
+                bar.set_alpha(0.45)
+                bar.set_hatch("///")
+                bar.set_edgecolor("white")
+        for y, (nm_, r) in enumerate(b.iterrows()):
+            extra = ""
+            if len(years) > 1:
+                fmt = "{:.1f}%" if key == "share" else "{:.0f}"
+                extra = "  |  " + " / ".join("-" if pd.isna(r.get(f"yr_{c}")) else fmt.format(r[f"yr_{c}"]) for c in years) \
+                    + f"  ({'/'.join(str(c)[2:] for c in years)})"
+            ax.text(r[key] + xmax * 0.008, y,
+                    f"{r['ran_in']}  |  {r['share']:.1f}%  |  {r['dozens']:.0f} dz  |  {r['per_day']:.1f}/day{extra}",
+                    va="center", fontsize=7.5)
+        ax.set_xlim(0, xmax * (1.75 if len(years) == 1 else 2.2))
+        ax.set_xlabel(label + (" (average per run)" if (one["runs"] > 1).any() else ""))
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        ax.tick_params(axis="y", labelsize=8)
+        ax.legend(handles=[Patch(color=c, label=s_) for s_, c in SEASON_COLOR.items()]
+                          + [Patch(facecolor="#999", alpha=0.45, hatch="///", edgecolor="white", label=f"short run (<{SHORT_RUN_DAYS} days) *")],
+                  frameon=False, loc="lower right", title="season it started")
+        pg_txt = f"  |  ranks {int(sub['rank'].iloc[0])}-{int(sub['rank'].iloc[-1])} of {n} (page {pg + 1} of {pages})" if pages > 1 else ""
+        ax.set_title(f"Every monthly flavor, ranked by {label}  |  {yr}  |  customer orders only{pg_txt}",
+                     loc="left", fontsize=12)
+        fig.tight_layout()
+        fn = "all_monthly_flavors_ranked.png" if pages == 1 else f"all_monthly_flavors_ranked_{pg + 1}.png"
+        fig.savefig(fn, dpi=150)
+        plt.close(fig)
+        saved.append(fn)
+    print("\nSaved all_monthly_flavors_ranked.csv, all_monthly_flavors_by_year.csv, " + ", ".join(saved))
 
 
 if __name__ == "__main__":

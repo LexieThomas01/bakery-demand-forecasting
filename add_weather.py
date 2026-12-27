@@ -27,7 +27,7 @@ import pandas as pd
 SRC = "daily_table_calendar.csv"
 OUT = "daily_table_model.csv"
 WEATHER_OUT = "weather_san_mateo.csv"
-LAT, LON = 37.563, -122.3255      # San Mateo, CA
+LAT, LON = 37.563, -122.3255      # CA
 RAINY_INCHES = 0.05               # at or above this counts as a "rainy" day
 # ---------------------------------------------------------------------
 
