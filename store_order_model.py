@@ -15,12 +15,12 @@ import numpy as np, pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor as HGB
 
 # ---------------- EDIT ME ----------------
-CUSHION = 2.0                    # dozens you want left over at close
+CUSHION = 3.0                    # dozens you want left over at close
 AIMS = [0.7, 0.8, 0.9]           # how safe to aim (0.9 = enough on ~9 days in 10)
 DETAIL_AIM = 0.8                 # the aim used in the day-by-day file (day_by_day.csv) and the monthly bars in the picture
 GRID_AIMS = [0.6, 0.7, 0.8, 0.9, 0.95]   # aims drawn on the accuracy picture
-TRAIN_THROUGH = "2025-12-31"     # train on days up to here
-DEV_FROM, DEV_TO = "2026-01-01", "2026-03-31"   # practice set (already looked at)
+TRAIN_THROUGH = "2026-03-31"     # train on days up to here
+DEV_FROM, DEV_TO = "2026-04-01", "2026-04-30"   # practice set (already looked at)
 FINAL_TEST_FROM = "2026-04-01"   # final test: look ONCE, don't tune on it
 OPEN = {2: (10, 17.5), 3: (10, 17.5), 4: (10, 17.5), 5: (10, 17), 6: (10, 14)}  # weekday: (open, close) hours; Mon=0
 SHARE_AFTER_3PM = 0.15           # share of a day's walk-in sales after 3 PM (Sunday closes at 2, so it ignores this)
@@ -30,9 +30,14 @@ SEASON_DAYS_AFTER = 28          # ...and ends this many days after it
 RAIN_MIN_INCH = 0.05            # what counts as a rainy day for the rule: 0.05 = any rain, 0.25 = heavier rain only
 RAIN_ON_HOLIDAYS = False        # False = rain only trims regular days (holiday and lead-up days are planned purchases)
 USE_WEATHER = False             # True = also use rain and temperature (actual weather, so a little optimistic)
-SELLOUT_LEAD_HOURS = 0.0         # sold out at 4 but already thin at 2? set 2.0: a sell-out time is treated as this many hours earlier
+RAIN_RULE = "fixed"           # "learned" = the rain effect is measured from the training days (needs USE_WEATHER = True)
+                                # "fixed"   = you set the drops below; they trim the weekday rule AND models A, B and C on rainy regular days
+RAIN_LIGHT_DROP = 0.05          # fixed rule: light rain (RAIN_MIN_INCH up to RAIN_HEAVY_INCH) trims walk-in demand by this much
+RAIN_HEAVY_DROP = 0.08          # fixed rule: heavy rain (RAIN_HEAVY_INCH or more) trims it by this much
+RAIN_HEAVY_INCH = 0.25          # where "light" turns into "heavy"
+SELLOUT_LEAD_HOURS = 2.0         # sold out at 4 but already thin at 2? set 2.0: a sell-out time is treated as this many hours earlier
 MAX_UPLIFT = 1.6                 # never scale a sold-out day's sales up by more than this
-THIN_DOZENS = 2.0                # leftover under this = "thin" day
+THIN_DOZENS = 3.0                # leftover under this = "thin" day
 FILL_MISSING_EXTRAS = True       # True = a day with leftovers written but the extras forgotten is kept, using the usual bake for that weekday
 SCORE_FILLED_DAYS = False        # False = days with a filled-in bake still TRAIN the model, but are not used to score it (keeps the test honest)
 # -----------------------------------------
@@ -148,6 +153,18 @@ Xw["rain_in"] = d.precip_in
 Xw["temp_f"] = d.temp_max_f
 XM = Xw if USE_WEATHER else X          # features used for the charts and the main table
 
+# fixed rain rule: one factor per day (1.0 = no change). Rain only trims regular days unless RAIN_ON_HOLIDAYS.
+_wet = d.precip_in >= RAIN_MIN_INCH
+d["rain_f"] = 1.0
+d.loc[_wet & (d.precip_in < RAIN_HEAVY_INCH), "rain_f"] = 1.0 - RAIN_LIGHT_DROP
+d.loc[_wet & (d.precip_in >= RAIN_HEAVY_INCH), "rain_f"] = 1.0 - RAIN_HEAVY_DROP
+if not RAIN_ON_HOLIDAYS:
+    d.loc[~d.regular, "rain_f"] = 1.0
+FIXED = (RAIN_RULE == "fixed")
+if FIXED and USE_WEATHER:
+    print("NOTE: RAIN_RULE is 'fixed' and USE_WEATHER is True, so models B and C ALSO get learned rain/temperature columns. "
+          "For a clean test of the fixed rule set USE_WEATHER = False.")
+
 tr = d.date <= TRAIN_THROUGH
 ev = (d.date >= DEV_FROM) & (d.date <= DEV_TO)
 if not SCORE_FILLED_DAYS:
@@ -197,7 +214,7 @@ def rain_multiplier():
         return 1.0
     return float(ratio[wet].median() / ratio[dry].median())
 
-def holiday_rule(q, mult, rainm=1.0):
+def holiday_rule(q, mult, rainm=1.0, rain_on=True):
     base = d[tr & d.regular].groupby("day_of_week").demand.quantile(q)
     base_all = d[tr].groupby("day_of_week").demand.quantile(q)      # fallback if a weekday has no regular days
     rec, notes = [], []
@@ -211,7 +228,10 @@ def holiday_rule(q, mult, rainm=1.0):
         ms = [mult[h][0] for h in use if h in mult]
         if flags and not ms:
             notes.append(f"{r.date:%Y-%m-%d} {flags}: no history, no adjustment")
-        wet = rainm if (r.precip_in >= RAIN_MIN_INCH and (RAIN_ON_HOLIDAYS or not flags)) else 1.0
+        if FIXED:
+            wet = r.rain_f if rain_on else 1.0
+        else:
+            wet = rainm if (r.precip_in >= RAIN_MIN_INCH and (RAIN_ON_HOLIDAYS or not flags)) else 1.0
         rec.append(b * (np.mean(ms) if ms else 1.0) * wet + CUSHION)
     return np.array(rec), notes
 
@@ -226,12 +246,12 @@ for q in AIMS:
     if q == DETAIL_AIM: detail["rec_A"] = recA
     B = HGB(loss="quantile", quantile=q, max_iter=150, learning_rate=0.05, min_samples_leaf=8, random_state=0)
     B.fit(XM[trl].assign(level=d.level[trl]), d.demand[trl])
-    recB = B.predict(XM[ev].assign(level=d.level[ev])) + CUSHION
+    recB = B.predict(XM[ev].assign(level=d.level[ev])) * (d.rain_f[ev].values if FIXED else 1.0) + CUSHION
     report("B model on demand", recB)
     if q == DETAIL_AIM: detail["rec_B"] = recB
     C = HGB(loss="quantile", quantile=q, max_iter=150, learning_rate=0.05, min_samples_leaf=8, random_state=0)
     C.fit(XM[trl], d.demand[trl] / d.level[trl])
-    recC = C.predict(XM[ev]) * d.level[ev] + CUSHION
+    recC = C.predict(XM[ev]) * d.level[ev] * (d.rain_f[ev] if FIXED else 1.0) + CUSHION
     report("C share of recent demand", recC)
     if q == DETAIL_AIM: detail["rec_C"] = recC
 for n in sorted(set(notes)):
@@ -242,19 +262,33 @@ for h, (mu, n) in sorted(holiday_multipliers(0.8).items()):
 
 # ---- does weather change anything?  (same days, same aims, with and without) ----
 rm = rain_multiplier()
-print(f"\nWEATHER CHECK: rainy days ({RAIN_MIN_INCH} in+) run about {100*(rm-1):+.0f}% vs dry days on the training data")
+if FIXED:
+    _n_l = int(((d.rain_f < 1) & (d.rain_f == 1 - RAIN_LIGHT_DROP) & ev).sum())
+    _n_h = int(((d.rain_f < 1) & (d.rain_f == 1 - RAIN_HEAVY_DROP) & ev).sum())
+    print(f"\nRAIN CHECK (fixed rule): light rain {RAIN_MIN_INCH}-{RAIN_HEAVY_INCH} in trims demand {RAIN_LIGHT_DROP:.0%}, "
+          f"heavy rain {RAIN_HEAVY_INCH}+ in trims it {RAIN_HEAVY_DROP:.0%}.  Rainy test days: {_n_l} light, {_n_h} heavy "
+          f"(only these days differ between 'without' and 'with').")
+    print("  Uses the ACTUAL rain that day; at the shelf you will only have a forecast, so a real result would be a bit worse.")
+else:
+    print(f"\nWEATHER CHECK: rainy days ({RAIN_MIN_INCH} in+) run about {100*(rm-1):+.0f}% vs dry days on the training data")
 print(f"{'':32s} {'no sell-out':>20s} {'avg left (dz)':>20s}")
 print(f"{'':32s} {'without':>9s} {'with':>10s} {'without':>9s} {'with':>10s}")
-def _fit(q, Xs, ratio):
+def _fit(q, Xs, ratio, f=1.0):
     m_ = HGB(loss="quantile", quantile=q, max_iter=150, learning_rate=0.05, min_samples_leaf=8, random_state=0)
     if ratio:
-        m_.fit(Xs[trl], d.demand[trl] / d.level[trl]); return m_.predict(Xs[ev]) * d.level[ev].values + CUSHION
-    m_.fit(Xs[trl].assign(level=d.level[trl]), d.demand[trl]); return m_.predict(Xs[ev].assign(level=d.level[ev])) + CUSHION
+        m_.fit(Xs[trl], d.demand[trl] / d.level[trl]); return m_.predict(Xs[ev]) * d.level[ev].values * f + CUSHION
+    m_.fit(Xs[trl].assign(level=d.level[trl]), d.demand[trl]); return m_.predict(Xs[ev].assign(level=d.level[ev])) * f + CUSHION
 for q in AIMS:
     hm = holiday_multipliers(q)
-    rows = {"A weekday rule": (holiday_rule(q, hm)[0], holiday_rule(q, hm, rm)[0]),
-            "B model": (_fit(q, X, False), _fit(q, Xw, False)),
-            "C share of recent": (_fit(q, X, True), _fit(q, Xw, True))}
+    if FIXED:
+        F = d.rain_f[ev].values
+        rows = {"A weekday rule": (holiday_rule(q, hm, rain_on=False)[0], holiday_rule(q, hm)[0]),
+                "B model": (_fit(q, X, False), _fit(q, X, False, F)),
+                "C share of recent": (_fit(q, X, True), _fit(q, X, True, F))}
+    else:
+        rows = {"A weekday rule": (holiday_rule(q, hm)[0], holiday_rule(q, hm, rm)[0]),
+                "B model": (_fit(q, X, False), _fit(q, Xw, False)),
+                "C share of recent": (_fit(q, X, True), _fit(q, Xw, True))}
     print(f"aim {q:.0%}")
     for k, (r0, r1) in rows.items():
         l0, l1 = r0 - d.demand[ev].values, r1 - d.demand[ev].values
@@ -290,8 +324,9 @@ def recs_at(q):
     Bm.fit(XM[trl].assign(level=d.level[trl]), d.demand[trl])
     Cm = HGB(loss="quantile", quantile=q, max_iter=150, learning_rate=0.05, min_samples_leaf=8, random_state=0)
     Cm.fit(XM[trl], d.demand[trl] / d.level[trl])
-    return {"A": rA, "B": Bm.predict(XM[ev].assign(level=d.level[ev])) + CUSHION,
-            "C": Cm.predict(XM[ev]) * d.level[ev].values + CUSHION}
+    _f = d.rain_f[ev].values if FIXED else 1.0
+    return {"A": rA, "B": Bm.predict(XM[ev].assign(level=d.level[ev])) * _f + CUSHION,
+            "C": Cm.predict(XM[ev]) * d.level[ev].values * _f + CUSHION}
 curves = {"A": [], "B": [], "C": []}
 for q in GRID_AIMS:
     r = recs_at(q)
